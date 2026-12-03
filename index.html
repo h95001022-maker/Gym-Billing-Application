@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GymBill — Gym Billing &amp; Membership Management</title>
-  <!-- APP: GymBill · v1.0 · Level 1 · 2026-11-29 · changelog at the end of this file -->
+  <!-- APP: GymBill · v2.0 · Local Database & Auth · 2026-12-03 · changelog at the end of this file -->
   <style>
     /* THEME */
     :root {
@@ -767,6 +767,39 @@
     .role-option-title { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 6px; }
     .role-option-title svg { width: 18px; height: 18px; flex-shrink: 0; }
     .role-option-desc { font-size: 12px; color: var(--muted-foreground); }
+    .auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+    .auth-tab {
+      border: 0;
+      background: transparent;
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted-foreground);
+      transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+    }
+    .auth-tab.is-active {
+      background: var(--card);
+      color: var(--foreground);
+      box-shadow: var(--shadow-sm);
+    }
+    .auth-alert {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--destructive-border);
+      background: var(--destructive-soft);
+      color: var(--destructive);
+      font-size: 13px;
+      font-weight: 500;
+    }
 
     @media (max-width: 920px) {
       .login-page { grid-template-columns: 1fr; }
@@ -871,12 +904,16 @@
   // =========================================================================
   const CONFIG = {
     appName: "GymBill",
-    version: "1.0.0",
-    level: "Level 1 · Prototype",
-    storageKey: "gymbill:state:v1",
+    version: "2.0.0",
+    level: "Local Database",
+    dbName: "GymBillDB",
+    dbVersion: 1,
+    dbStore: "app_state",
+    storageKey: "gymbill:db:v2",
     themeKey: "gymbill:theme",
-    sessionKey: "gymbill:session:v1",
-    schemaVersion: 1,
+    sessionKey: "gymbill:session:v2",
+    legacyKeys: ["gymbill:state:v1", "gymbill:session:v1"],
+    schemaVersion: 2,
     locale: "en-US",
     defaultCurrency: "USD",
     pageSize: 8,
@@ -1053,7 +1090,7 @@
       const status = String(input?.status ?? "active").trim();
       const emergencyContact = String(input?.emergencyContact ?? "").trim();
       const notes = String(input?.notes ?? "").trim();
-      const paymentLabel = String(input?.paymentLabel ?? "Visa •••• 4242").trim();
+      const paymentLabel = String(input?.paymentLabel ?? "").trim();
       const joinDate = String(input?.joinDate ?? todayDateStr()).trim();
       const nextBillingDate = String(input?.nextBillingDate ?? addDaysStr(todayDateStr(), 30)).trim();
 
@@ -1171,7 +1208,7 @@
       const currency = String(input?.currency ?? "USD").trim().toUpperCase();
 
       if (gymName.length < 2) errors.gymName = "Gym name is required.";
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = "Enter a valid support email.";
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = "Enter a valid support email.";
       if (!/^[A-Z0-9-]{2,8}$/.test(invoicePrefix)) errors.invoicePrefix = "Prefix must be 2–8 alphanumeric characters.";
       if (Number.isNaN(defaultTaxPercent) || defaultTaxPercent < 0 || defaultTaxPercent > 30) {
         errors.defaultTaxPercent = "Tax rate must be between 0 and 30.";
@@ -1187,6 +1224,67 @@
           currency
         }
       };
+    },
+
+    validateUserRegistration(input) {
+      const errors = {};
+      const username = String(input?.username ?? "").trim();
+      const email = String(input?.email ?? "").trim().toLowerCase();
+      const password = String(input?.password ?? "");
+      const confirmPassword = String(input?.confirmPassword ?? "");
+      const role = input?.role === "subscriber" ? "subscriber" : "admin";
+
+      if (username.length < 3 || username.length > 30 || !/^[a-zA-Z0-9_.-]+$/.test(username)) {
+        errors.username = "Username must be 3–30 characters (letters, numbers, _, ., -).";
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        errors.email = "Enter a valid email address.";
+      }
+      if (password.length < 8) {
+        errors.password = "Password must be at least 8 characters.";
+      }
+      if (password !== confirmPassword) {
+        errors.confirmPassword = "Passwords do not match.";
+      }
+
+      if (Object.keys(errors).length) return { ok: false, fieldErrors: errors };
+      return { ok: true, data: { username, email, password, role } };
+    },
+
+    validateLogin(input) {
+      const errors = {};
+      const identifier = String(input?.identifier ?? "").trim();
+      const password = String(input?.password ?? "");
+      if (!identifier) errors.identifier = "Enter your username or email.";
+      if (!password) errors.password = "Enter your password.";
+      if (Object.keys(errors).length) return { ok: false, fieldErrors: errors };
+      return { ok: true, data: { identifier, password } };
+    },
+
+    validateUserProfile(input) {
+      const errors = {};
+      const username = String(input?.username ?? "").trim();
+      const email = String(input?.email ?? "").trim().toLowerCase();
+      if (username.length < 3 || username.length > 30 || !/^[a-zA-Z0-9_.-]+$/.test(username)) {
+        errors.username = "Username must be 3–30 characters (letters, numbers, _, ., -).";
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        errors.email = "Enter a valid email address.";
+      }
+      if (Object.keys(errors).length) return { ok: false, fieldErrors: errors };
+      return { ok: true, data: { username, email } };
+    },
+
+    validatePasswordChange(input) {
+      const errors = {};
+      const currentPassword = String(input?.currentPassword ?? "");
+      const newPassword = String(input?.newPassword ?? "");
+      const confirmPassword = String(input?.confirmPassword ?? "");
+      if (!currentPassword) errors.currentPassword = "Enter your current password.";
+      if (newPassword.length < 8) errors.newPassword = "New password must be at least 8 characters.";
+      if (newPassword !== confirmPassword) errors.confirmPassword = "New passwords do not match.";
+      if (Object.keys(errors).length) return { ok: false, fieldErrors: errors };
+      return { ok: true, data: { currentPassword, newPassword } };
     }
   };
 
@@ -1265,7 +1363,7 @@
       const nonVoidInvoices = invoices.filter((i) => i.computedStatus !== "void");
       const totalBilledCents = nonVoidInvoices.reduce((s, i) => s + i.totalCents, 0);
       const totalPaidOnInvoices = nonVoidInvoices.reduce((s, i) => s + Math.min(i.paidCents, i.totalCents), 0);
-      const collectionRatePct = totalBilledCents > 0 ? Math.round((totalPaidOnInvoices / totalBilledCents) * 100) : 100;
+      const collectionRatePct = totalBilledCents > 0 ? Math.round((totalPaidOnInvoices / totalBilledCents) * 100) : 0;
 
       const revDeltaPct = collectedPrevMonth > 0
         ? Math.round(((collectedThisMonth - collectedPrevMonth) / collectedPrevMonth) * 100)
@@ -1312,6 +1410,10 @@
           revDeltaPct,
           activeMemberCount: activeMembers.length,
           totalMemberCount: state.members.length,
+          totalInvoiceCount: state.invoices.length,
+          openInvoiceCount: openInvoices.length,
+          totalPaymentCount: state.payments.length,
+          completedPaymentCount: completedPayments.length,
           mrrCents,
           outstandingCents,
           overdueCents,
@@ -1382,20 +1484,11 @@
   };
 
   // =========================================================================
-  // SEED – fake data generator: months of history, every status
+  // DEFAULTS – clean empty initial state (no fake members, invoices, payments, or users)
   // =========================================================================
-  const SEED = {
+  const DEFAULTS = {
     createInitialState() {
       const now = nowIso();
-      const today = todayDateStr();
-      const ymOffset = (monthsAgo, day = 5) => {
-        const d = new Date(today.slice(0, 7) + "-01T12:00:00Z");
-        d.setUTCMonth(d.getUTCMonth() - monthsAgo);
-        const maxD = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-        d.setUTCDate(Math.min(day, maxD));
-        return d.toISOString().slice(0, 10);
-      };
-
       const plans = [
         {
           id: "plan-starter",
@@ -1447,96 +1540,12 @@
         }
       ];
 
-      const members = [
-        { id: "mem-1", code: "MEM-101", name: "Jordan Chen", email: "jordan.chen@example.com", phone: "(555) 201-4821", planId: "plan-pro", status: "active", joinDate: ymOffset(8, 3), nextBillingDate: addDaysStr(today, 9), emergencyContact: "Taylor Chen (555) 201-9901", paymentLabel: "Visa •••• 4242", notes: "Prefers morning strength classes.", createdAt: now, updatedAt: now },
-        { id: "mem-2", code: "MEM-102", name: "Maya Patel", email: "maya.patel@example.com", phone: "(555) 314-7720", planId: "plan-elite", status: "overdue", joinDate: ymOffset(7, 10), nextBillingDate: addDaysStr(today, -6), emergencyContact: "Rohan Patel (555) 314-1102", paymentLabel: "Mastercard •••• 8819", notes: "Card expired — needs renewal follow-up.", createdAt: now, updatedAt: now },
-        { id: "mem-3", code: "MEM-103", name: "Marcus Vance", email: "marcus.vance@example.com", phone: "(555) 488-1934", planId: "plan-annual", status: "active", joinDate: ymOffset(10, 15), nextBillingDate: addDaysStr(today, 62), emergencyContact: "Claire Vance (555) 488-0092", paymentLabel: "ACH Checking •••• 1044", notes: "Annual VIP member.", createdAt: now, updatedAt: now },
-        { id: "mem-4", code: "MEM-104", name: "Elena Rostova", email: "elena.rostova@example.com", phone: "(555) 602-8831", planId: "plan-pro", status: "active", joinDate: ymOffset(6, 4), nextBillingDate: addDaysStr(today, 14), emergencyContact: "Victor Rostov (555) 602-1190", paymentLabel: "Visa •••• 5510", notes: "", createdAt: now, updatedAt: now },
-        { id: "mem-5", code: "MEM-105", name: "Devon Brooks", email: "devon.brooks@example.com", phone: "(555) 741-5520", planId: "plan-starter", status: "paused", joinDate: ymOffset(5, 19), nextBillingDate: addDaysStr(today, 28), emergencyContact: "Nina Brooks (555) 741-2201", paymentLabel: "Visa •••• 3112", notes: "Medical travel freeze through end of month.", createdAt: now, updatedAt: now },
-        { id: "mem-6", code: "MEM-106", name: "Sofia Alvarez", email: "sofia.alvarez@example.com", phone: "(555) 819-4029", planId: "plan-elite", status: "active", joinDate: ymOffset(6, 2), nextBillingDate: addDaysStr(today, 5), emergencyContact: "Carlos Alvarez (555) 819-7712", paymentLabel: "Amex •••• 1008", notes: "Trains with Coach Leo on Tuesdays.", createdAt: now, updatedAt: now },
-        { id: "mem-7", code: "MEM-107", name: "Liam O'Connor", email: "liam.oconnor@example.com", phone: "(555) 903-2218", planId: "plan-pro", status: "overdue", joinDate: ymOffset(4, 12), nextBillingDate: addDaysStr(today, -11), emergencyContact: "Erin O'Connor (555) 903-4421", paymentLabel: "Visa •••• 7741", notes: "Partial payment received last week.", createdAt: now, updatedAt: now },
-        { id: "mem-8", code: "MEM-108", name: "Hannah Kim", email: "hannah.kim@example.com", phone: "(555) 264-9104", planId: "plan-starter", status: "active", joinDate: ymOffset(3, 8), nextBillingDate: addDaysStr(today, 18), emergencyContact: "Min Kim (555) 264-3310", paymentLabel: "ACH Checking •••• 6720", notes: "", createdAt: now, updatedAt: now },
-        { id: "mem-9", code: "MEM-109", name: "Noah Sterling", email: "noah.sterling@example.com", phone: "(555) 390-6150", planId: "plan-pro", status: "expired", joinDate: ymOffset(9, 1), nextBillingDate: addDaysStr(today, -35), emergencyContact: "Ava Sterling (555) 390-9001", paymentLabel: "Mastercard •••• 2901", notes: "Relocated out of city.", createdAt: now, updatedAt: now },
-        { id: "mem-10", code: "MEM-110", name: "Priya Nair", email: "priya.nair@example.com", phone: "(555) 512-7833", planId: "plan-elite", status: "active", joinDate: ymOffset(4, 20), nextBillingDate: addDaysStr(today, 21), emergencyContact: "Arjun Nair (555) 512-0192", paymentLabel: "Visa •••• 9934", notes: "", createdAt: now, updatedAt: now }
-      ];
-
-      const invoices = [];
-      const payments = [];
-      let invSeq = 1001;
-      let paySeq = 5001;
-
-      const addInvWithPay = (member, plan, issueDate, dueDate, paidAmountCents, method = "card", isVoid = false, extraItem = null) => {
-        const items = [{ description: `${plan.name} (${plan.interval})`, qty: 1, unitPriceCents: plan.priceCents }];
-        if (extraItem) items.push(extraItem);
-        const totals = SERVICE.computeInvoiceTotals(items, 0, 0);
-        const invId = "inv-" + invSeq;
-        invoices.push({
-          id: invId,
-          number: `INV-${invSeq}`,
-          memberId: member.id,
-          issueDate,
-          dueDate,
-          items,
-          taxRateBp: 0,
-          discountCents: 0,
-          ...totals,
-          status: isVoid ? "void" : "pending",
-          notes: extraItem ? "Includes add-on session / fee." : "Recurring membership billing.",
-          createdAt: now,
-          updatedAt: now
-        });
-        if (!isVoid && paidAmountCents > 0) {
-          payments.push({
-            id: "pay-" + paySeq,
-            reference: `PAY-${paySeq}`,
-            invoiceId: invId,
-            memberId: member.id,
-            amountCents: paidAmountCents,
-            method,
-            status: "completed",
-            paidDate: issueDate <= today ? issueDate : today,
-            note: paidAmountCents < totals.totalCents ? "Partial installment" : "Auto-billed on schedule",
-            createdAt: now
-          });
-          paySeq++;
-        }
-        invSeq++;
-      };
-
-      // Generate 6 months of realistic billing history across members
-      const monthlyCohort = [members[0], members[1], members[3], members[5], members[7], members[9]];
-      for (let mAgo = 5; mAgo >= 1; mAgo--) {
-        for (let idx = 0; idx < monthlyCohort.length; idx++) {
-          const mem = monthlyCohort[idx];
-          const plan = plans.find((p) => p.id === mem.planId);
-          const issue = ymOffset(mAgo, 4 + idx * 3);
-          const due = addDaysStr(issue, 10);
-          const method = idx % 3 === 0 ? "ach" : "card";
-          addInvWithPay(mem, plan, issue, due, plan.priceCents, method);
-        }
-      }
-
-      // Annual VIP invoice 4 months ago
-      addInvWithPay(members[2], plans[3], ymOffset(4, 15), ymOffset(4, 25), plans[3].priceCents, "ach");
-
-      // Current month activity (paid, pending, partial, overdue, void)
-      addInvWithPay(members[0], plans[1], ymOffset(0, 2), addDaysStr(ymOffset(0, 2), 10), plans[1].priceCents, "card"); // Jordan paid
-      addInvWithPay(members[3], plans[1], ymOffset(0, 4), addDaysStr(ymOffset(0, 4), 10), plans[1].priceCents, "card"); // Elena paid
-      addInvWithPay(members[5], plans[2], ymOffset(0, 3), addDaysStr(ymOffset(0, 3), 10), plans[2].priceCents, "card", false, { description: "InBody Metabolic Assessment", qty: 1, unitPriceCents: 3500 }); // Sofia paid + addon
-      addInvWithPay(members[9], plans[2], ymOffset(0, 5), addDaysStr(ymOffset(0, 5), 14), 0, "card"); // Priya pending (due in future)
-      addInvWithPay(members[7], plans[0], addDaysStr(today, -2), addDaysStr(today, 12), 0, "ach"); // Hannah pending
-      addInvWithPay(members[1], plans[2], addDaysStr(today, -16), addDaysStr(today, -6), 0, "card"); // Maya overdue
-      addInvWithPay(members[6], plans[1], addDaysStr(today, -21), addDaysStr(today, -11), 3500, "cash"); // Liam partial + overdue
-      addInvWithPay(members[4], plans[0], addDaysStr(today, -12), addDaysStr(today, -2), 0, "card", true); // Devon voided (paused)
-      // Also give Jordan one open add-on invoice so Subscriber "Pay Now" flow can be tested immediately!
-      addInvWithPay(members[0], plans[1], addDaysStr(today, -1), addDaysStr(today, 13), 0, "card", false, { description: "Private Mobility Coaching Pack (1x)", qty: 1, unitPriceCents: 4500 });
-
       const settings = {
-        gymName: "Apex Iron & Wellness",
-        tagline: "Strength, conditioning, and recovery under one roof.",
-        email: "billing@apexiron.example.com",
-        phone: "(555) 800-4400",
-        address: "420 Mercer Ave, Suite 200, Austin, TX 78701",
+        gymName: "My Gym",
+        tagline: "",
+        email: "",
+        phone: "",
+        address: "",
         invoicePrefix: "INV",
         defaultTaxBp: 0,
         currency: "USD"
@@ -1546,54 +1555,315 @@
         schemaVersion: CONFIG.schemaVersion,
         settings,
         plans,
-        members,
-        invoices,
-        payments
+        members: [],
+        invoices: [],
+        payments: [],
+        users: []
       };
     }
   };
 
   // =========================================================================
-  // STORE – the ONLY data access: async list/get/create/update/remove
+  // AUTH – cryptographic salted PBKDF2-SHA256 password hashing & verification
+  // =========================================================================
+  const AUTH = (() => {
+    function bytesToHex(bytes) {
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function hexToBytes(hex) {
+      const len = hex.length / 2;
+      const out = new Uint8Array(len);
+      for (let i = 0; i < len; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+      return out;
+    }
+
+    function constantTimeEqual(a, b) {
+      if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+      let diff = 0;
+      for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+      return diff === 0;
+    }
+
+    // Pure-JS SHA-256 + HMAC-SHA256 + PBKDF2 fallback when crypto.subtle is unavailable
+    function sha256Bytes(msgBytes) {
+      const K = new Uint32Array([
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+      ]);
+      const H = new Uint32Array([
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+      ]);
+      const bitLen = msgBytes.length * 8;
+      const paddedLen = Math.ceil((msgBytes.length + 9) / 64) * 64;
+      const buf = new Uint8Array(paddedLen);
+      buf.set(msgBytes);
+      buf[msgBytes.length] = 0x80;
+      const view = new DataView(buf.buffer);
+      view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+      view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+
+      const W = new Uint32Array(64);
+      const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+      for (let off = 0; off < paddedLen; off += 64) {
+        for (let i = 0; i < 16; i++) W[i] = view.getUint32(off + i * 4, false);
+        for (let i = 16; i < 64; i++) {
+          const s0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
+          const s1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
+          W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
+        }
+        let [a, b, c, d, e, f, g, h] = H;
+        for (let i = 0; i < 64; i++) {
+          const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+          const ch = (e & f) ^ (~e & g);
+          const temp1 = (h + S1 + ch + K[i] + W[i]) >>> 0;
+          const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+          const maj = (a & b) ^ (a & c) ^ (b & c);
+          const temp2 = (S0 + maj) >>> 0;
+          h = g; g = f; f = e; e = (d + temp1) >>> 0;
+          d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+        }
+        H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0;
+        H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+        H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0;
+        H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+      }
+      const out = new Uint8Array(32);
+      const outView = new DataView(out.buffer);
+      for (let i = 0; i < 8; i++) outView.setUint32(i * 4, H[i], false);
+      return out;
+    }
+
+    function hmacSha256(keyBytes, dataBytes) {
+      const block = 64;
+      const k = keyBytes.length > block ? sha256Bytes(keyBytes) : keyBytes;
+      const oPad = new Uint8Array(block);
+      const iPad = new Uint8Array(block);
+      oPad.fill(0x5c);
+      iPad.fill(0x36);
+      for (let i = 0; i < k.length; i++) {
+        oPad[i] ^= k[i];
+        iPad[i] ^= k[i];
+      }
+      const inner = new Uint8Array(block + dataBytes.length);
+      inner.set(iPad);
+      inner.set(dataBytes, block);
+      const innerHash = sha256Bytes(inner);
+      const outer = new Uint8Array(block + 32);
+      outer.set(oPad);
+      outer.set(innerHash, block);
+      return sha256Bytes(outer);
+    }
+
+    function pbkdf2SyncFallback(passwordBytes, saltBytes, iterations) {
+      const saltBlock = new Uint8Array(saltBytes.length + 4);
+      saltBlock.set(saltBytes);
+      saltBlock[saltBytes.length + 3] = 1;
+      let u = hmacSha256(passwordBytes, saltBlock);
+      const out = new Uint8Array(u);
+      for (let i = 1; i < iterations; i++) {
+        u = hmacSha256(passwordBytes, u);
+        for (let j = 0; j < 32; j++) out[j] ^= u[j];
+      }
+      return bytesToHex(out);
+    }
+
+    return {
+      generateSalt() {
+        const bytes = new Uint8Array(16);
+        if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+          crypto.getRandomValues(bytes);
+        } else {
+          for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+        }
+        return bytesToHex(bytes);
+      },
+
+      async hashPassword(password, saltHex, iterationsOverride = null) {
+        const enc = new TextEncoder();
+        const pwBytes = enc.encode(String(password));
+        const saltBytes = hexToBytes(saltHex);
+        if (typeof crypto !== "undefined" && crypto.subtle && !iterationsOverride) {
+          const iterations = 100000;
+          const key = await crypto.subtle.importKey("raw", pwBytes, "PBKDF2", false, ["deriveBits"]);
+          const bits = await crypto.subtle.deriveBits(
+            { name: "PBKDF2", salt: saltBytes, iterations, hash: "SHA-256" },
+            key,
+            256
+          );
+          return `pbkdf2_v1$${iterations}$${bytesToHex(new Uint8Array(bits))}`;
+        }
+        const iterations = iterationsOverride || 10000;
+        if (typeof crypto !== "undefined" && crypto.subtle) {
+          const key = await crypto.subtle.importKey("raw", pwBytes, "PBKDF2", false, ["deriveBits"]);
+          const bits = await crypto.subtle.deriveBits(
+            { name: "PBKDF2", salt: saltBytes, iterations, hash: "SHA-256" },
+            key,
+            256
+          );
+          return `pbkdf2_v1$${iterations}$${bytesToHex(new Uint8Array(bits))}`;
+        }
+        return `pbkdf2_v1$${iterations}$${pbkdf2SyncFallback(pwBytes, saltBytes, iterations)}`;
+      },
+
+      hashSyncForTests(password, saltHex, iterations = 100) {
+        const pwBytes = new TextEncoder().encode(String(password));
+        const saltBytes = hexToBytes(saltHex);
+        return `pbkdf2_v1$${iterations}$${pbkdf2SyncFallback(pwBytes, saltBytes, iterations)}`;
+      },
+
+      async verifyPassword(password, saltHex, storedHash) {
+        if (!saltHex || typeof storedHash !== "string") return false;
+        const parts = storedHash.split("$");
+        if (parts.length !== 3 || parts[0] !== "pbkdf2_v1") return false;
+        const iterations = parseInt(parts[1], 10);
+        if (!Number.isInteger(iterations) || iterations < 1) return false;
+        const candidate = await this.hashPassword(password, saltHex, iterations);
+        return constantTimeEqual(candidate, storedHash);
+      }
+    };
+  })();
+
+  // =========================================================================
+  // STORE – persistent local database (IndexedDB with localStorage fallback)
   // =========================================================================
   const STORE = (() => {
+    let dbPromise = null;
+    let persistedRequested = false;
+
+    function requestPersistentStorage() {
+      if (persistedRequested) return;
+      persistedRequested = true;
+      try {
+        if (navigator.storage && typeof navigator.storage.persist === "function") {
+          navigator.storage.persist().catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    function openIdb() {
+      if (typeof indexedDB === "undefined") return Promise.reject(new Error("IndexedDB unavailable"));
+      if (dbPromise) return dbPromise;
+      dbPromise = new Promise((resolve, reject) => {
+        try {
+          const req = indexedDB.open(CONFIG.dbName, CONFIG.dbVersion);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(CONFIG.dbStore)) {
+              db.createObjectStore(CONFIG.dbStore);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error || new Error("Failed to open IndexedDB"));
+        } catch (err) {
+          reject(err);
+        }
+      });
+      return dbPromise;
+    }
+
+    async function idbGet() {
+      const db = await openIdb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(CONFIG.dbStore, "readonly");
+        const req = tx.objectStore(CONFIG.dbStore).get("primary");
+        req.onsuccess = () => resolve(req.result ?? null);
+        req.onerror = () => reject(req.error || new Error("IndexedDB read error"));
+      });
+    }
+
+    async function idbSet(state) {
+      const db = await openIdb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(CONFIG.dbStore, "readwrite");
+        tx.objectStore(CONFIG.dbStore).put(state, "primary");
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error("IndexedDB write error"));
+      });
+    }
+
     function migrate(rawState) {
       if (!rawState || typeof rawState !== "object") return null;
-      const version = Number(rawState.schemaVersion || 1);
-      // Future schema migrations go here
+      const base = DEFAULTS.createInitialState();
       return {
         schemaVersion: CONFIG.schemaVersion,
-        settings: rawState.settings || SEED.createInitialState().settings,
-        plans: Array.isArray(rawState.plans) ? rawState.plans : [],
+        settings: rawState.settings ? { ...base.settings, ...rawState.settings } : base.settings,
+        plans: Array.isArray(rawState.plans) ? rawState.plans : base.plans,
         members: Array.isArray(rawState.members) ? rawState.members : [],
         invoices: Array.isArray(rawState.invoices) ? rawState.invoices : [],
-        payments: Array.isArray(rawState.payments) ? rawState.payments : []
+        payments: Array.isArray(rawState.payments) ? rawState.payments : [],
+        users: Array.isArray(rawState.users) ? rawState.users : []
       };
     }
 
-    function readRaw() {
+    async function readRaw() {
       try {
-        const str = localStorage.getItem(CONFIG.storageKey);
-        if (!str) {
-          const initial = SEED.createInitialState();
-          localStorage.setItem(CONFIG.storageKey, JSON.stringify(initial));
-          return { ok: true, data: initial };
+        requestPersistentStorage();
+        let stored = null;
+        try {
+          stored = await idbGet();
+          if (!stored) {
+            const lsFallback = localStorage.getItem(CONFIG.storageKey);
+            if (lsFallback) {
+              stored = JSON.parse(lsFallback);
+              await idbSet(stored).catch(() => {});
+            }
+          }
+        } catch (_) {
+          const str = localStorage.getItem(CONFIG.storageKey);
+          stored = str ? JSON.parse(str) : null;
         }
-        const parsed = migrate(JSON.parse(str));
-        if (!parsed) throw new Error("Corrupted local store.");
+
+        if (!stored) {
+          const initial = DEFAULTS.createInitialState();
+          const saved = await writeRaw(initial);
+          return saved.ok ? { ok: true, data: initial } : saved;
+        }
+        const parsed = migrate(stored);
+        if (!parsed) throw new Error("Corrupted local database.");
         return { ok: true, data: parsed };
       } catch (err) {
-        return { ok: false, error: "Unable to read local browser storage: " + (err?.message || "Unknown error") };
+        return { ok: false, error: "Unable to read local database: " + (err?.message || "Unknown error") };
       }
     }
 
-    function writeRaw(state) {
+    async function writeRaw(state) {
       try {
-        localStorage.setItem(CONFIG.storageKey, JSON.stringify(state));
+        requestPersistentStorage();
+        let wroteIdb = false;
+        try {
+          await idbSet(state);
+          wroteIdb = true;
+        } catch (_) {}
+        try {
+          localStorage.setItem(CONFIG.storageKey, JSON.stringify(state));
+        } catch (lsErr) {
+          if (!wroteIdb) throw lsErr;
+        }
         return { ok: true, data: state };
       } catch (err) {
-        return { ok: false, error: "Storage write failed (quota exceeded or restricted mode): " + (err?.message || "Error") };
+        return { ok: false, error: "Database write failed (quota exceeded or restricted mode): " + (err?.message || "Error") };
       }
+    }
+
+    function sanitizeUser(user) {
+      if (!user) return null;
+      return {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        role: user.role,
+        memberId: user.memberId || null,
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt
+      };
     }
 
     return {
@@ -1601,13 +1871,13 @@
         return readRaw();
       },
 
-      async resetDemoData() {
-        const fresh = SEED.createInitialState();
+      async clearAllData() {
+        const fresh = DEFAULTS.createInitialState();
         return writeRaw(fresh);
       },
 
       async exportJson() {
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         return { ok: true, data: JSON.stringify(res.data, null, 2) };
       },
@@ -1623,27 +1893,150 @@
             defaultTaxPercent: Number(parsed.settings?.defaultTaxBp || 0) / 100
           });
           if (!settingsCheck.ok) return { ok: false, error: "Backup settings failed validation." };
-          const migrated = migrate(parsed);
+          const current = await readRaw();
+          const preservedUsers = Array.isArray(parsed.users)
+            ? parsed.users
+            : (current.ok ? current.data.users : []);
+          const migrated = migrate({ ...parsed, users: preservedUsers });
           return writeRaw(migrated);
         } catch (err) {
           return { ok: false, error: "Invalid JSON backup file." };
         }
       },
 
+      async registerUser(input, allowAdminRole = false) {
+        const check = SCHEMAS.validateUserRegistration(input);
+        if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Please fix account registration errors." };
+        const res = await readRaw();
+        if (!res.ok) return res;
+
+        const isFirstUser = res.data.users.length === 0;
+        const assignedRole = isFirstUser ? "admin" : (allowAdminRole ? check.data.role : "subscriber");
+
+        const dupUser = res.data.users.some((u) => u.username.toLowerCase() === check.data.username.toLowerCase());
+        if (dupUser) return { ok: false, fieldErrors: { username: "This username is already taken." }, error: "Username already exists." };
+        const dupEmail = res.data.users.some((u) => u.email === check.data.email);
+        if (dupEmail) return { ok: false, fieldErrors: { email: "An account with this email already exists." }, error: "Email already registered." };
+
+        const linkedMember = assignedRole === "subscriber"
+          ? res.data.members.find((m) => m.email === check.data.email)
+          : null;
+
+        const salt = AUTH.generateSalt();
+        const passwordHash = await AUTH.hashPassword(check.data.password, salt);
+        const now = nowIso();
+        const record = {
+          id: uid(),
+          username: check.data.username,
+          email: check.data.email,
+          role: assignedRole,
+          memberId: linkedMember ? linkedMember.id : null,
+          passwordSalt: salt,
+          passwordHash,
+          createdAt: now,
+          updatedAt: now
+        };
+        res.data.users.push(record);
+        const saved = await writeRaw(res.data);
+        return saved.ok ? { ok: true, data: sanitizeUser(record) } : saved;
+      },
+
+      async authenticateUser(input) {
+        const check = SCHEMAS.validateLogin(input);
+        if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Enter your credentials." };
+        const res = await readRaw();
+        if (!res.ok) return res;
+
+        const idLower = check.data.identifier.toLowerCase();
+        const user = res.data.users.find(
+          (u) => u.email.toLowerCase() === idLower || u.username.toLowerCase() === idLower
+        );
+        if (!user) return { ok: false, error: "Invalid username/email or password." };
+
+        const valid = await AUTH.verifyPassword(check.data.password, user.passwordSalt, user.passwordHash);
+        if (!valid) return { ok: false, error: "Invalid username/email or password." };
+
+        if (user.role === "subscriber" && !user.memberId) {
+          const match = res.data.members.find((m) => m.email === user.email);
+          if (match) {
+            user.memberId = match.id;
+            user.updatedAt = nowIso();
+            await writeRaw(res.data);
+          }
+        }
+        return { ok: true, data: sanitizeUser(user) };
+      },
+
+      async updateUserAccount(userId, input) {
+        const check = SCHEMAS.validateUserProfile(input);
+        if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Please fix account details." };
+        const res = await readRaw();
+        if (!res.ok) return res;
+        const idx = res.data.users.findIndex((u) => u.id === userId);
+        if (idx === -1) return { ok: false, error: "User account not found." };
+
+        const dupUser = res.data.users.some((u) => u.id !== userId && u.username.toLowerCase() === check.data.username.toLowerCase());
+        if (dupUser) return { ok: false, fieldErrors: { username: "Another user already uses this username." }, error: "Duplicate username." };
+        const dupEmail = res.data.users.some((u) => u.id !== userId && u.email === check.data.email);
+        if (dupEmail) return { ok: false, fieldErrors: { email: "Another user already uses this email." }, error: "Duplicate email." };
+
+        res.data.users[idx] = {
+          ...res.data.users[idx],
+          username: check.data.username,
+          email: check.data.email,
+          updatedAt: nowIso()
+        };
+        const saved = await writeRaw(res.data);
+        return saved.ok ? { ok: true, data: sanitizeUser(res.data.users[idx]) } : saved;
+      },
+
+      async changeUserPassword(userId, input) {
+        const check = SCHEMAS.validatePasswordChange(input);
+        if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Please fix password fields." };
+        const res = await readRaw();
+        if (!res.ok) return res;
+        const idx = res.data.users.findIndex((u) => u.id === userId);
+        if (idx === -1) return { ok: false, error: "User account not found." };
+
+        const user = res.data.users[idx];
+        const validCurrent = await AUTH.verifyPassword(check.data.currentPassword, user.passwordSalt, user.passwordHash);
+        if (!validCurrent) {
+          return { ok: false, fieldErrors: { currentPassword: "Current password is incorrect." }, error: "Incorrect current password." };
+        }
+        const salt = AUTH.generateSalt();
+        const passwordHash = await AUTH.hashPassword(check.data.newPassword, salt);
+        res.data.users[idx] = { ...user, passwordSalt: salt, passwordHash, updatedAt: nowIso() };
+        const saved = await writeRaw(res.data);
+        return saved.ok ? { ok: true } : saved;
+      },
+
+      async deleteUser(userId, actorUserId) {
+        if (userId === actorUserId) return { ok: false, error: "You cannot delete your currently signed-in account." };
+        const res = await readRaw();
+        if (!res.ok) return res;
+        const target = res.data.users.find((u) => u.id === userId);
+        if (!target) return { ok: false, error: "User not found." };
+        if (target.role === "admin" && res.data.users.filter((u) => u.role === "admin").length <= 1) {
+          return { ok: false, error: "Cannot delete the last admin account." };
+        }
+        res.data.users = res.data.users.filter((u) => u.id !== userId);
+        return writeRaw(res.data);
+      },
+
       async updateSettings(input) {
         const check = SCHEMAS.validateSettings(input);
         if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Fix the highlighted settings fields." };
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         res.data.settings = { ...res.data.settings, ...check.data };
-        const saved = writeRaw(res.data);
+        const saved = await writeRaw(res.data);
         return saved.ok ? { ok: true, data: res.data.settings } : saved;
       },
 
       async createMember(input) {
         const check = SCHEMAS.validateMember(input);
         if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Please fix form errors." };
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const dup = res.data.members.some((m) => m.email === check.data.email);
         if (dup) return { ok: false, fieldErrors: { email: "A member with this email already exists." }, error: "Duplicate email." };
@@ -1654,61 +2047,71 @@
         const now = nowIso();
         const record = { id: uid(), code: `MEM-${maxNum + 1}`, ...check.data, createdAt: now, updatedAt: now };
         res.data.members.unshift(record);
-        const saved = writeRaw(res.data);
+        // Link any registered subscriber account matching this email
+        for (const u of res.data.users) {
+          if (u.role === "subscriber" && u.email === record.email && !u.memberId) {
+            u.memberId = record.id;
+            u.updatedAt = now;
+          }
+        }
+        const saved = await writeRaw(res.data);
         return saved.ok ? { ok: true, data: record } : saved;
       },
 
       async updateMember(id, input) {
         const check = SCHEMAS.validateMember(input);
         if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Please fix form errors." };
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const idx = res.data.members.findIndex((m) => m.id === id);
         if (idx === -1) return { ok: false, error: "Member not found." };
         const dup = res.data.members.some((m) => m.email === check.data.email && m.id !== id);
         if (dup) return { ok: false, fieldErrors: { email: "Another member already uses this email." }, error: "Duplicate email." };
         res.data.members[idx] = { ...res.data.members[idx], ...check.data, updatedAt: nowIso() };
-        const saved = writeRaw(res.data);
+        const saved = await writeRaw(res.data);
         return saved.ok ? { ok: true, data: res.data.members[idx] } : saved;
       },
 
       async deleteMember(id) {
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const hasInvoices = res.data.invoices.some((i) => i.memberId === id);
         if (hasInvoices) {
           return { ok: false, error: "Cannot delete a member with invoice history. Set their status to Expired or Paused instead." };
         }
         res.data.members = res.data.members.filter((m) => m.id !== id);
+        for (const u of res.data.users) {
+          if (u.memberId === id) u.memberId = null;
+        }
         return writeRaw(res.data);
       },
 
       async createPlan(input) {
         const check = SCHEMAS.validatePlan(input);
         if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Please fix plan fields." };
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const now = nowIso();
         const record = { id: uid(), ...check.data, createdAt: now, updatedAt: now };
         res.data.plans.push(record);
-        const saved = writeRaw(res.data);
+        const saved = await writeRaw(res.data);
         return saved.ok ? { ok: true, data: record } : saved;
       },
 
       async updatePlan(id, input) {
         const check = SCHEMAS.validatePlan(input);
         if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Please fix plan fields." };
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const idx = res.data.plans.findIndex((p) => p.id === id);
         if (idx === -1) return { ok: false, error: "Plan not found." };
         res.data.plans[idx] = { ...res.data.plans[idx], ...check.data, updatedAt: nowIso() };
-        const saved = writeRaw(res.data);
+        const saved = await writeRaw(res.data);
         return saved.ok ? { ok: true, data: res.data.plans[idx] } : saved;
       },
 
       async deletePlan(id) {
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const inUse = res.data.members.some((m) => m.planId === id);
         if (inUse) return { ok: false, error: "This plan is assigned to existing members. Archive it instead." };
@@ -1719,7 +2122,7 @@
       async createInvoice(input) {
         const check = SCHEMAS.validateInvoice(input);
         if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Please fix invoice fields." };
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const totals = SERVICE.computeInvoiceTotals(check.data.items, check.data.taxRateBp, check.data.discountCents);
         const number = SERVICE.nextInvoiceNumber(res.data.invoices, res.data.settings.invoicePrefix || "INV");
@@ -1734,12 +2137,12 @@
           updatedAt: now
         };
         res.data.invoices.unshift(record);
-        const saved = writeRaw(res.data);
+        const saved = await writeRaw(res.data);
         return saved.ok ? { ok: true, data: record } : saved;
       },
 
       async voidInvoice(id) {
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const idx = res.data.invoices.findIndex((i) => i.id === id);
         if (idx === -1) return { ok: false, error: "Invoice not found." };
@@ -1752,7 +2155,7 @@
       async recordPayment(input) {
         const check = SCHEMAS.validatePayment(input);
         if (!check.ok) return { ok: false, fieldErrors: check.fieldErrors, error: "Please fix payment fields." };
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const enriched = SERVICE.enrichInvoices(res.data.invoices, res.data.payments);
         const inv = enriched.find((i) => i.id === check.data.invoiceId);
@@ -1792,12 +2195,12 @@
             res.data.members[mIdx].updatedAt = nowIso();
           }
         }
-        const saved = writeRaw(res.data);
+        const saved = await writeRaw(res.data);
         return saved.ok ? { ok: true, data: record } : saved;
       },
 
       async refundPayment(paymentId) {
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const idx = res.data.payments.findIndex((p) => p.id === paymentId);
         if (idx === -1) return { ok: false, error: "Payment not found." };
@@ -1807,7 +2210,7 @@
       },
 
       async switchSubscriberPlan(memberId, newPlanId) {
-        const res = readRaw();
+        const res = await readRaw();
         if (!res.ok) return res;
         const mIdx = res.data.members.findIndex((m) => m.id === memberId);
         const plan = res.data.plans.find((p) => p.id === newPlanId && p.active);
@@ -1841,35 +2244,59 @@
           updatedAt: nowIso()
         };
         res.data.invoices.unshift(inv);
-        const saved = writeRaw(res.data);
+        const saved = await writeRaw(res.data);
         return saved.ok ? { ok: true, data: { member: res.data.members[mIdx], invoice: inv } } : saved;
       }
     };
   })();
 
   // =========================================================================
-  // SESSION – current user and role; can(role, action, resource)
+  // SESSION – authenticated current user and role; can(role, action, resource)
   // =========================================================================
   const SESSION = {
     current: null,
 
-    load() {
+    load(users = []) {
       try {
+        for (const legacyKey of CONFIG.legacyKeys || []) {
+          localStorage.removeItem(legacyKey);
+        }
         const s = localStorage.getItem(CONFIG.sessionKey);
-        this.current = s ? JSON.parse(s) : null;
+        const parsed = s ? JSON.parse(s) : null;
+        if (!parsed || !parsed.userId || !Array.isArray(users)) {
+          this.current = null;
+          return null;
+        }
+        const matched = users.find((u) => u.id === parsed.userId);
+        if (!matched) {
+          this.signOut();
+          return null;
+        }
+        this.current = {
+          userId: matched.id,
+          role: matched.role === "subscriber" ? "subscriber" : "admin",
+          username: matched.username,
+          displayName: matched.username,
+          email: matched.email,
+          memberId: matched.role === "subscriber" ? (matched.memberId || null) : null,
+          signedInAt: parsed.signedInAt || nowIso()
+        };
       } catch (_) {
         this.current = null;
       }
       return this.current;
     },
 
-    signIn({ role, displayName, email, memberId = null }) {
-      const cleanRole = role === "subscriber" ? "subscriber" : "admin";
+    signIn(user) {
+      if (!user || !user.id) return null;
+      const cleanRole = user.role === "subscriber" ? "subscriber" : "admin";
       this.current = {
+        userId: user.id,
         role: cleanRole,
-        displayName: String(displayName || (cleanRole === "admin" ? "Alex Rivera" : "Member")).trim(),
-        email: String(email || "").trim(),
-        memberId: cleanRole === "subscriber" ? memberId : null,
+        username: String(user.username || "").trim(),
+        displayName: String(user.username || "").trim(),
+        email: String(user.email || "").trim(),
+        memberId: cleanRole === "subscriber" ? (user.memberId || null) : null,
         signedInAt: nowIso()
       };
       try { localStorage.setItem(CONFIG.sessionKey, JSON.stringify(this.current)); } catch (_) {}
@@ -2185,10 +2612,8 @@
   // =========================================================================
   const VIEWS = {
     renderLogin(state, params) {
-      const selectedRole = params.get("role") === "subscriber" ? "subscriber" : "admin";
-      const selectedMemberId = params.get("memberId") || state.members[0]?.id || "";
-      const currency = state.settings.currency;
-      const stats = SERVICE.computeAdminDashboard(state);
+      const hasUsers = Array.isArray(state.users) && state.users.length > 0;
+      const mode = !hasUsers ? "setup" : (params.get("mode") === "register" ? "register" : "login");
 
       return html`
         <div class="login-page">
@@ -2203,25 +2628,25 @@
                 Gym billing &amp; member operations, built for clarity.
               </h1>
               <p style="margin-top:14px;font-size:15px;opacity:0.88;max-width:460px;">
-                Manage recurring memberships, tiered plans, automated invoicing, and member self-service payments for <strong>${state.settings.gymName}</strong>.
+                Manage memberships, tiered plans, invoicing, and payment records for <strong>${state.settings.gymName}</strong>.
               </p>
               <div class="login-hero-stats">
                 <div class="login-stat">
-                  <div class="login-stat-val num">${stats.kpis.activeMemberCount}</div>
-                  <div class="login-stat-lbl">Active Members</div>
+                  <div class="login-stat-val">Members</div>
+                  <div class="login-stat-lbl">Profiles, plans &amp; billing dates</div>
                 </div>
                 <div class="login-stat">
-                  <div class="login-stat-val num">${formatMoney(stats.kpis.mrrCents, currency).replace(/\.00$/, "")}</div>
-                  <div class="login-stat-lbl">Monthly Recurring</div>
+                  <div class="login-stat-val">Invoices</div>
+                  <div class="login-stat-lbl">Itemized billing &amp; balances</div>
                 </div>
                 <div class="login-stat">
-                  <div class="login-stat-val num">${stats.kpis.collectionRatePct}%</div>
-                  <div class="login-stat-lbl">Collection Rate</div>
+                  <div class="login-stat-val">Payments</div>
+                  <div class="login-stat-lbl">Receipts, methods &amp; refunds</div>
                 </div>
               </div>
             </div>
             <div style="font-size:12px;opacity:0.78;margin-top:32px;">
-              Frontend-only Prototype · Local browser demo data · Instant Admin &amp; Subscriber role preview
+              IndexedDB Local Storage · Salted PBKDF2-SHA256 Password Authentication
             </div>
           </section>
 
@@ -2234,61 +2659,95 @@
             </div>
 
             <div class="login-card">
-              <div>
-                <div class="proto-pill" style="margin-bottom:12px;">Demo Access Portal · No real password required</div>
-                <h1>Sign in to ${CONFIG.appName}</h1>
-                <p class="muted" style="margin-top:6px;">Choose a role to preview the Admin Operations Console or Subscriber Member Portal.</p>
-              </div>
-
-              <form id="login-form" data-action="submit-login" style="display:flex;flex-direction:column;gap:16px;">
-                <div class="role-selector" role="radiogroup" aria-label="Select portal role">
-                  <button type="button" class="role-option ${selectedRole === "admin" ? "is-selected" : ""}" data-action="select-login-role" data-role="admin">
-                    <span class="role-option-title">${UI.icon("shield")} Gym Admin</span>
-                    <span class="role-option-desc">Full billing, members, plans &amp; reports</span>
-                  </button>
-                  <button type="button" class="role-option ${selectedRole === "subscriber" ? "is-selected" : ""}" data-action="select-login-role" data-role="subscriber">
-                    <span class="role-option-title">${UI.icon("user")} Subscriber</span>
-                    <span class="role-option-desc">My plan, invoices &amp; pay balance</span>
-                  </button>
+              ${mode === "setup" ? html`
+                <div>
+                  <div class="proto-pill" style="margin-bottom:12px;">Initial Setup · Admin Account</div>
+                  <h1>Create your ${CONFIG.appName} account</h1>
+                  <p class="muted" style="margin-top:6px;">Set your administrator username, email, and password to secure your gym database.</p>
                 </div>
 
-                <input type="hidden" name="role" value="${selectedRole}">
+                <form id="register-form" data-action="submit-register" style="display:flex;flex-direction:column;gap:14px;">
+                  <div class="auth-alert" data-auth-err style="display:none;"></div>
+                  <div class="field">
+                    <label for="reg-username">Username</label>
+                    <input class="input" id="reg-username" name="username" autocomplete="username" placeholder="Choose a username" required>
+                    <div class="field-error" data-err="username"></div>
+                  </div>
+                  <div class="field">
+                    <label for="reg-email">Email Address</label>
+                    <input class="input" id="reg-email" name="email" type="email" autocomplete="email" placeholder="you@yourgym.com" required>
+                    <div class="field-error" data-err="email"></div>
+                  </div>
+                  <div class="field">
+                    <label for="reg-password">Password</label>
+                    <input class="input" id="reg-password" name="password" type="password" autocomplete="new-password" placeholder="Minimum 8 characters" minlength="8" required>
+                    <div class="field-error" data-err="password"></div>
+                  </div>
+                  <div class="field">
+                    <label for="reg-confirm">Confirm Password</label>
+                    <input class="input" id="reg-confirm" name="confirmPassword" type="password" autocomplete="new-password" placeholder="Re-enter your password" minlength="8" required>
+                    <div class="field-error" data-err="confirmPassword"></div>
+                  </div>
+                  <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Create Admin Account</button>
+                </form>
+              ` : html`
+                <div>
+                  <h1>${mode === "register" ? "Create an account" : `Sign in to ${CONFIG.appName}`}</h1>
+                  <p class="muted" style="margin-top:6px;">
+                    ${mode === "register"
+                      ? "Register a subscriber portal account with your own username, email, and password."
+                      : "Enter your username or email and password to continue."}
+                  </p>
+                </div>
 
-                ${selectedRole === "admin" ? html`
-                  <div class="field">
-                    <label for="login-admin-name">Staff Display Name</label>
-                    <input class="input" id="login-admin-name" name="displayName" value="Alex Rivera" required>
-                  </div>
-                  <div class="field">
-                    <label for="login-admin-email">Work Email (Demo)</label>
-                    <input class="input" id="login-admin-email" name="email" type="email" value="alex@apexiron.example.com" required>
-                  </div>
+                <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+                  <button type="button" class="auth-tab ${mode === "login" ? "is-active" : ""}" data-action="select-auth-mode" data-mode="login" role="tab" aria-selected="${mode === "login"}">Sign In</button>
+                  <button type="button" class="auth-tab ${mode === "register" ? "is-active" : ""}" data-action="select-auth-mode" data-mode="register" role="tab" aria-selected="${mode === "register"}">Create Account</button>
+                </div>
+
+                ${mode === "login" ? html`
+                  <form id="login-form" data-action="submit-login" style="display:flex;flex-direction:column;gap:14px;">
+                    <div class="auth-alert" data-auth-err style="display:none;"></div>
+                    <div class="field">
+                      <label for="login-identifier">Username or Email</label>
+                      <input class="input" id="login-identifier" name="identifier" autocomplete="username" placeholder="Enter username or email" required>
+                      <div class="field-error" data-err="identifier"></div>
+                    </div>
+                    <div class="field">
+                      <label for="login-password">Password</label>
+                      <input class="input" id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+                      <div class="field-error" data-err="password"></div>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Sign In</button>
+                  </form>
                 ` : html`
-                  <div class="field">
-                    <label for="login-member-id">Select Demo Subscriber Account</label>
-                    <select class="select" id="login-member-id" name="memberId">
-                      ${state.members.map((m) => {
-                        const p = state.plans.find((pl) => pl.id === m.planId);
-                        return html`<option value="${m.id}" ${m.id === selectedMemberId ? "selected" : ""}>${m.name} — ${p?.name || "Plan"} (${m.status})</option>`;
-                      })}
-                    </select>
-                    <span class="field-hint">Tip: Try <strong>Jordan Chen</strong> (active, 1 open invoice) or <strong>Maya Patel</strong> (overdue).</span>
-                  </div>
+                  <form id="register-form" data-action="submit-register" style="display:flex;flex-direction:column;gap:14px;">
+                    <div class="auth-alert" data-auth-err style="display:none;"></div>
+                    <div class="field">
+                      <label for="reg-username">Username</label>
+                      <input class="input" id="reg-username" name="username" autocomplete="username" placeholder="Choose a username" required>
+                      <div class="field-error" data-err="username"></div>
+                    </div>
+                    <div class="field">
+                      <label for="reg-email">Email Address</label>
+                      <input class="input" id="reg-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+                      <div class="field-error" data-err="email"></div>
+                    </div>
+                    <div class="field">
+                      <label for="reg-password">Password</label>
+                      <input class="input" id="reg-password" name="password" type="password" autocomplete="new-password" placeholder="Minimum 8 characters" minlength="8" required>
+                      <div class="field-error" data-err="password"></div>
+                    </div>
+                    <div class="field">
+                      <label for="reg-confirm">Confirm Password</label>
+                      <input class="input" id="reg-confirm" name="confirmPassword" type="password" autocomplete="new-password" placeholder="Re-enter your password" minlength="8" required>
+                      <div class="field-error" data-err="confirmPassword"></div>
+                    </div>
+                    <span class="field-hint">Creates a subscriber portal account. Additional staff/admin accounts can be created by an Admin in Settings.</span>
+                    <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Create Account</button>
+                  </form>
                 `}
-
-                <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">
-                  Sign In as ${selectedRole === "admin" ? "Gym Admin" : "Subscriber"}
-                </button>
-              </form>
-
-              <div class="card" style="padding:14px 16px;background:var(--muted);">
-                <div class="text-sm font-semibold" style="margin-bottom:4px;">Instant 1-Click Demo Shortcuts</div>
-                <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
-                  <button type="button" class="btn btn-secondary btn-sm" data-action="quick-login" data-role="admin">Enter as Admin</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-action="quick-login" data-role="subscriber" data-member-id="mem-1">Enter as Jordan (Active)</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-action="quick-login" data-role="subscriber" data-member-id="mem-2">Enter as Maya (Overdue)</button>
-                </div>
-              </div>
+              `}
             </div>
           </section>
         </div>
@@ -2307,13 +2766,15 @@
       const data = SERVICE.computeAdminDashboard(state);
       const { kpis } = data;
       const revTone = kpis.revDeltaPct > 0 ? "up" : kpis.revDeltaPct < 0 ? "down" : "neutral";
-      const revDeltaTxt = `${Math.abs(kpis.revDeltaPct)}% vs last mo`;
+      const revDeltaTxt = kpis.totalPaymentCount === 0 ? "No payments yet" : `${Math.abs(kpis.revDeltaPct)}% vs last mo`;
+      const hasRevenueData = data.revenueSeries.some((s) => s.revenueCents > 0);
+      const hasPlanRevenue = data.planBreakdown.some((p) => p.planMrrCents > 0);
 
       return html`
         <div class="page-header">
           <div class="page-header-text">
             <h1>Billing &amp; Gym Overview</h1>
-            <p>Live metrics for ${state.settings.gymName} · Updated just now</p>
+            <p>Live metrics for ${state.settings.gymName}</p>
           </div>
           <div class="page-actions">
             <button type="button" class="btn btn-secondary" data-action="open-member-modal">${UI.icon("plus")} Add Member</button>
@@ -2321,34 +2782,58 @@
           </div>
         </div>
 
+        <section class="grid-3" aria-label="Core record counters">
+          ${UI.kpiCard({
+            label: "Members",
+            value: String(kpis.totalMemberCount),
+            period: `${kpis.activeMemberCount} active`,
+            deltaText: kpis.totalMemberCount === 0 ? "Empty list" : `${Math.round((kpis.activeMemberCount / kpis.totalMemberCount) * 100)}% active`,
+            deltaTone: kpis.activeMemberCount > 0 ? "up" : "neutral"
+          })}
+          ${UI.kpiCard({
+            label: "Invoices",
+            value: String(kpis.totalInvoiceCount),
+            period: `${kpis.openInvoiceCount} open`,
+            deltaText: kpis.totalInvoiceCount === 0 ? "Zero invoices" : `${kpis.overdueCount} overdue`,
+            deltaTone: kpis.overdueCount > 0 ? "down" : "neutral"
+          })}
+          ${UI.kpiCard({
+            label: "Payments",
+            value: String(kpis.totalPaymentCount),
+            period: `${kpis.completedPaymentCount} completed`,
+            deltaText: kpis.totalPaymentCount === 0 ? "Zero payments" : `${formatMoney(kpis.collectedThisMonth, currency)} this mo`,
+            deltaTone: kpis.completedPaymentCount > 0 ? "up" : "neutral"
+          })}
+        </section>
+
         <section class="grid-kpi" aria-label="Key financial metrics">
           ${UI.kpiCard({
             label: "Collected This Month",
             value: formatMoney(kpis.collectedThisMonth, currency),
             period: "Current calendar month",
             deltaText: revDeltaTxt,
-            deltaTone: revTone
+            deltaTone: kpis.totalPaymentCount === 0 ? "neutral" : revTone
           })}
           ${UI.kpiCard({
             label: "Monthly Recurring (MRR)",
             value: formatMoney(kpis.mrrCents, currency),
             period: `${kpis.activeMemberCount} of ${kpis.totalMemberCount} members active`,
-            deltaText: `${Math.round((kpis.activeMemberCount / Math.max(1, kpis.totalMemberCount)) * 100)}% active`,
-            deltaTone: "up"
+            deltaText: kpis.totalMemberCount === 0 ? "0% active" : `${Math.round((kpis.activeMemberCount / kpis.totalMemberCount) * 100)}% active`,
+            deltaTone: kpis.activeMemberCount > 0 ? "up" : "neutral"
           })}
           ${UI.kpiCard({
             label: "Outstanding Balance",
             value: formatMoney(kpis.outstandingCents, currency),
             period: `${kpis.overdueCount} overdue (${formatMoney(kpis.overdueCents, currency)})`,
-            deltaText: kpis.overdueCount > 0 ? "Action needed" : "All current",
-            deltaTone: kpis.overdueCount > 0 ? "down" : "up"
+            deltaText: kpis.totalInvoiceCount === 0 ? "No invoices" : (kpis.overdueCount > 0 ? "Action needed" : "All current"),
+            deltaTone: kpis.totalInvoiceCount === 0 ? "neutral" : (kpis.overdueCount > 0 ? "down" : "up")
           })}
           ${UI.kpiCard({
             label: "Collection Rate",
             value: `${kpis.collectionRatePct}%`,
-            period: "Paid vs total billed",
-            deltaText: kpis.collectionRatePct >= 90 ? "Healthy" : "Below target",
-            deltaTone: kpis.collectionRatePct >= 90 ? "up" : "neutral"
+            period: kpis.totalInvoiceCount === 0 ? "No invoices billed yet" : "Paid vs total billed",
+            deltaText: kpis.totalInvoiceCount === 0 ? "Waiting for data" : (kpis.collectionRatePct >= 90 ? "Healthy" : "Below target"),
+            deltaTone: kpis.totalInvoiceCount === 0 ? "neutral" : (kpis.collectionRatePct >= 90 ? "up" : "neutral")
           })}
         </section>
 
@@ -2362,7 +2847,9 @@
               <a class="btn btn-ghost btn-sm" href="#/payments">View payments</a>
             </div>
             <div class="card-body">
-              ${UI.svgAreaChart(data.revenueSeries, currency, "6-month collected revenue")}
+              ${hasRevenueData
+                ? UI.svgAreaChart(data.revenueSeries, currency, "6-month collected revenue")
+                : UI.emptyState({ icon: "creditCard", title: "No revenue data yet", message: "Completed payments you record will populate this 6-month trend." })}
             </div>
           </div>
 
@@ -2375,7 +2862,9 @@
               <a class="btn btn-ghost btn-sm" href="#/plans">Manage plans</a>
             </div>
             <div class="card-body">
-              ${UI.svgBarChart(data.planBreakdown, currency, "planMrrCents", "MRR by plan tier")}
+              ${hasPlanRevenue
+                ? UI.svgBarChart(data.planBreakdown, currency, "planMrrCents", "MRR by plan tier")
+                : UI.emptyState({ icon: "layers", title: "No active memberships yet", message: "Add active members to see monthly recurring revenue by plan." })}
             </div>
           </div>
         </section>
@@ -2386,40 +2875,55 @@
               <h2>Recent Invoices</h2>
               <a class="btn btn-ghost btn-sm" href="#/invoices">All invoices</a>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Invoice</th>
-                    <th>Member</th>
-                    <th>Due</th>
-                    <th>Total</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${data.recentInvoices.map((inv) => html`
+            ${data.recentInvoices.length === 0 ? html`
+              <div class="card-body">
+                ${UI.emptyState({
+                  icon: "fileText",
+                  title: "No invoices yet",
+                  message: "Invoices you create will appear here.",
+                  actionHtml: html`<button type="button" class="btn btn-primary btn-sm" data-action="open-invoice-modal">${UI.icon("plus")} Create Invoice</button>`
+                })}
+              </div>
+            ` : html`
+              <div class="table-wrap">
+                <table>
+                  <thead>
                     <tr>
-                      <td><a href="#/invoices/${inv.id}" class="mono font-semibold">${inv.number}</a></td>
-                      <td><a href="#/members/${inv.memberId}">${inv.memberName}</a></td>
-                      <td class="muted">${formatDate(inv.dueDate)}</td>
-                      <td class="num font-semibold">${formatMoney(inv.totalCents, currency)}</td>
-                      <td>${UI.statusBadge(inv.computedStatus)}</td>
+                      <th>Invoice</th>
+                      <th>Member</th>
+                      <th>Due</th>
+                      <th>Total</th>
+                      <th>Status</th>
                     </tr>
-                  `)}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    ${data.recentInvoices.map((inv) => html`
+                      <tr>
+                        <td><a href="#/invoices/${inv.id}" class="mono font-semibold">${inv.number}</a></td>
+                        <td><a href="#/members/${inv.memberId}">${inv.memberName}</a></td>
+                        <td class="muted">${formatDate(inv.dueDate)}</td>
+                        <td class="num font-semibold">${formatMoney(inv.totalCents, currency)}</td>
+                        <td>${UI.statusBadge(inv.computedStatus)}</td>
+                      </tr>
+                    `)}
+                  </tbody>
+                </table>
+              </div>
+            `}
           </div>
 
           <div class="card">
             <div class="card-header">
               <h2>Needs Attention</h2>
-              <span class="badge ${data.attentionMembers.length ? "badge-danger" : "badge-success"}">${data.attentionMembers.length} accounts</span>
+              <span class="badge ${data.attentionMembers.length ? "badge-danger" : (state.members.length ? "badge-success" : "badge-neutral")}">${data.attentionMembers.length} accounts</span>
             </div>
             <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
               ${data.attentionMembers.length === 0
-                ? UI.emptyState({ icon: "check", title: "All caught up", message: "No overdue or paused accounts right now." })
+                ? UI.emptyState({
+                    icon: state.members.length === 0 ? "users" : "check",
+                    title: state.members.length === 0 ? "No members yet" : "All caught up",
+                    message: state.members.length === 0 ? "Overdue or paused member accounts will appear here." : "No overdue or paused accounts right now."
+                  })
                 : data.attentionMembers.map((m) => html`
                   <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);">
                     <div style="min-width:0;">
@@ -2443,11 +2947,16 @@
       const memberId = SESSION.current.memberId;
       const sub = SERVICE.computeSubscriberDashboard(state, memberId);
       if (!sub.member) {
-        return UI.emptyState({
-          title: "Member profile not found",
-          message: "Select another subscriber account from the login screen.",
-          actionHtml: html`<button type="button" class="btn btn-primary" data-action="sign-out">Switch Account</button>`
-        });
+        return html`
+          <div class="card">
+            ${UI.emptyState({
+              icon: "user",
+              title: "No member profile linked yet",
+              message: `Signed in as ${SESSION.current.username} (${SESSION.current.email}). Once a Gym Admin adds a member with your email address, your membership pass, invoices, and payments will appear here.`,
+              actionHtml: html`<a class="btn btn-primary" href="#/plans">Browse Plans</a>`
+            })}
+          </div>
+        `;
       }
       const nextUnpaid = sub.invoices.find((i) => i.balanceCents > 0 && i.computedStatus !== "void");
 
@@ -3218,8 +3727,8 @@
 
           ${paged.length === 0 ? UI.emptyState({
             icon: "creditCard",
-            title: "No payments found",
-            message: "No payment transactions match the current filter."
+            title: state.payments.length === 0 ? "No payments yet" : "No payments found",
+            message: state.payments.length === 0 ? "Payments you manually record will appear here." : "No payment transactions match the current filter."
           }) : html`
             <div class="table-wrap">
               <table>
@@ -3275,12 +3784,13 @@
       const isAdmin = SESSION.can(SESSION.current.role, "settings:manage_gym");
       const s = state.settings;
       const member = !isAdmin ? state.members.find((m) => m.id === SESSION.current.memberId) : null;
+      const users = Array.isArray(state.users) ? state.users : [];
 
       return html`
         <div class="page-header">
           <div class="page-header-text">
             <h1>Settings</h1>
-            <p>${isAdmin ? "Configure business billing details, appearance, backups, and diagnostics." : "Manage your appearance, profile, and demo session."}</p>
+            <p>${isAdmin ? "Configure business billing details, account security, user access, and backups." : "Manage your account credentials, appearance, and profile."}</p>
           </div>
         </div>
 
@@ -3296,22 +3806,22 @@
                 </div>
                 <div class="field">
                   <label for="set-tagline">Tagline</label>
-                  <input class="input" id="set-tagline" name="tagline" value="${s.tagline}">
+                  <input class="input" id="set-tagline" name="tagline" value="${s.tagline}" placeholder="Optional gym tagline">
                 </div>
                 <div class="form-grid">
                   <div class="field">
                     <label for="set-email">Billing Email</label>
-                    <input class="input" id="set-email" name="email" type="email" value="${s.email}" required>
+                    <input class="input" id="set-email" name="email" type="email" value="${s.email}" placeholder="billing@yourgym.com">
                     <div class="field-error" data-err="email"></div>
                   </div>
                   <div class="field">
                     <label for="set-phone">Phone</label>
-                    <input class="input" id="set-phone" name="phone" value="${s.phone}">
+                    <input class="input" id="set-phone" name="phone" value="${s.phone}" placeholder="Optional phone number">
                   </div>
                 </div>
                 <div class="field">
                   <label for="set-address">Business Address</label>
-                  <input class="input" id="set-address" name="address" value="${s.address}">
+                  <input class="input" id="set-address" name="address" value="${s.address}" placeholder="Optional street address">
                 </div>
                 <div class="form-grid">
                   <div class="field">
@@ -3338,22 +3848,69 @@
             </div>
           ` : html`
             <div class="card">
-              <div class="card-header"><h2>My Account Summary</h2></div>
+              <div class="card-header"><h2>My Membership Summary</h2></div>
               <div class="card-body" style="display:flex;flex-direction:column;gap:14px;">
-                <p class="muted">Signed in as <strong>${member?.name || SESSION.current.displayName}</strong> (${member?.email || ""}).</p>
+                <p class="muted">Signed in as <strong>${SESSION.current.username}</strong> (${SESSION.current.email}).</p>
                 <div class="detail-kv">
                   <div><div class="kv-label">Member Code</div><div class="kv-value mono">${member?.code || "—"}</div></div>
                   <div><div class="kv-label">Payment Label</div><div class="kv-value">${member?.paymentLabel || "—"}</div></div>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                   ${member ? html`<button type="button" class="btn btn-primary" data-action="open-member-modal" data-id="${member.id}">Edit Contact &amp; Card Label</button>` : ""}
-                  <button type="button" class="btn btn-secondary" data-action="sign-out">Switch Demo Account</button>
+                  <button type="button" class="btn btn-secondary" data-action="sign-out">${UI.icon("logout")} Sign Out</button>
                 </div>
               </div>
             </div>
           `}
 
           <div style="display:flex;flex-direction:column;gap:16px;">
+            <div class="card">
+              <div class="card-header"><h2>Account &amp; Security</h2></div>
+              <div class="card-body" style="display:flex;flex-direction:column;gap:18px;">
+                <form id="account-profile-form" data-action="update-account" style="display:flex;flex-direction:column;gap:12px;">
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="acc-username">Username</label>
+                      <input class="input" id="acc-username" name="username" value="${SESSION.current.username}" required>
+                      <div class="field-error" data-err="username"></div>
+                    </div>
+                    <div class="field">
+                      <label for="acc-email">Email</label>
+                      <input class="input" id="acc-email" name="email" type="email" value="${SESSION.current.email}" required>
+                      <div class="field-error" data-err="email"></div>
+                    </div>
+                  </div>
+                  <div>
+                    <button type="submit" class="btn btn-secondary btn-sm">Update Account Info</button>
+                  </div>
+                </form>
+
+                <form id="account-password-form" data-action="change-password" style="display:flex;flex-direction:column;gap:12px;border-top:1px solid var(--border);padding-top:14px;">
+                  <div class="font-semibold">Change Password</div>
+                  <div class="field">
+                    <label for="acc-cur-pw">Current Password</label>
+                    <input class="input" id="acc-cur-pw" name="currentPassword" type="password" autocomplete="current-password" required>
+                    <div class="field-error" data-err="currentPassword"></div>
+                  </div>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="acc-new-pw">New Password</label>
+                      <input class="input" id="acc-new-pw" name="newPassword" type="password" autocomplete="new-password" minlength="8" required>
+                      <div class="field-error" data-err="newPassword"></div>
+                    </div>
+                    <div class="field">
+                      <label for="acc-conf-pw">Confirm New Password</label>
+                      <input class="input" id="acc-conf-pw" name="confirmPassword" type="password" autocomplete="new-password" minlength="8" required>
+                      <div class="field-error" data-err="confirmPassword"></div>
+                    </div>
+                  </div>
+                  <div>
+                    <button type="submit" class="btn btn-primary btn-sm">Update Password</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
             <div class="card">
               <div class="card-header"><h2>Appearance &amp; Session</h2></div>
               <div class="card-body" style="display:flex;flex-direction:column;gap:14px;">
@@ -3369,19 +3926,75 @@
                 </div>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--border);padding-top:14px;">
                   <div>
-                    <div class="font-semibold">Demo Role Switcher</div>
-                    <div class="text-sm muted">Active role: ${CONFIG.roles[SESSION.current.role].label}</div>
+                    <div class="font-semibold">Signed In As ${SESSION.current.username}</div>
+                    <div class="text-sm muted">Role: ${CONFIG.roles[SESSION.current.role].label}</div>
                   </div>
-                  <button type="button" class="btn btn-secondary" data-action="sign-out">${UI.icon("logout")} Return to Login</button>
+                  <button type="button" class="btn btn-secondary" data-action="sign-out">${UI.icon("logout")} Sign Out</button>
                 </div>
               </div>
             </div>
 
             ${isAdmin ? html`
               <div class="card">
-                <div class="card-header"><h2>Data Management &amp; Diagnostics</h2></div>
+                <div class="card-header"><h2>User Accounts (${users.length})</h2></div>
+                <div class="card-body" style="display:flex;flex-direction:column;gap:14px;">
+                  <div style="display:flex;flex-direction:column;gap:8px;">
+                    ${users.map((u) => html`
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);">
+                        <div style="min-width:0;">
+                          <div class="font-semibold">${u.username} <span class="badge ${u.role === "admin" ? "badge-primary" : "badge-neutral"}" style="margin-left:4px;">${u.role}</span></div>
+                          <div class="text-sm muted">${u.email}</div>
+                        </div>
+                        ${u.id !== SESSION.current.userId ? html`
+                          <button type="button" class="btn btn-ghost btn-sm" data-action="delete-user" data-id="${u.id}">Remove</button>
+                        ` : html`<span class="text-sm muted">Current</span>`}
+                      </div>
+                    `)}
+                  </div>
+                  <form id="admin-create-user-form" data-action="admin-create-user" style="display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--border);padding-top:12px;">
+                    <div class="font-semibold text-sm">Add User Account</div>
+                    <div class="form-grid">
+                      <div class="field">
+                        <label for="newu-username">Username</label>
+                        <input class="input" id="newu-username" name="username" required>
+                        <div class="field-error" data-err="username"></div>
+                      </div>
+                      <div class="field">
+                        <label for="newu-email">Email</label>
+                        <input class="input" id="newu-email" name="email" type="email" required>
+                        <div class="field-error" data-err="email"></div>
+                      </div>
+                    </div>
+                    <div class="form-grid">
+                      <div class="field">
+                        <label for="newu-role">Role</label>
+                        <select class="select" id="newu-role" name="role">
+                          <option value="subscriber">Subscriber</option>
+                          <option value="admin">Gym Admin</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="newu-pw">Password (min 8 chars)</label>
+                        <input class="input" id="newu-pw" name="password" type="password" minlength="8" required>
+                        <div class="field-error" data-err="password"></div>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="newu-conf">Confirm Password</label>
+                      <input class="input" id="newu-conf" name="confirmPassword" type="password" minlength="8" required>
+                      <div class="field-error" data-err="confirmPassword"></div>
+                    </div>
+                    <div>
+                      <button type="submit" class="btn btn-secondary btn-sm">Add Account</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header"><h2>Database &amp; Backups</h2></div>
                 <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
-                  <p class="text-sm muted">All prototype data is stored locally in your browser (<code>${CONFIG.storageKey}</code>).</p>
+                  <p class="text-sm muted">Data is persisted locally in your browser's IndexedDB database (<code>${CONFIG.dbName}</code>) with localStorage fallback.</p>
                   <div style="display:flex;flex-wrap:wrap;gap:8px;">
                     <button type="button" class="btn btn-secondary" data-action="export-json">${UI.icon("download")} Export JSON Backup</button>
                     <label class="btn btn-secondary" style="cursor:pointer;">
@@ -3391,7 +4004,7 @@
                     <a class="btn btn-secondary" href="#/__tests">Run Self-Tests</a>
                   </div>
                   <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px;">
-                    <button type="button" class="btn btn-danger" data-action="reset-demo">Reset Demo Data</button>
+                    <button type="button" class="btn btn-danger" data-action="clear-all-data">Clear All Data</button>
                   </div>
                 </div>
               </div>
@@ -3538,12 +4151,48 @@
         assert(SERVICE.deriveInvoiceStatus({ status: "pending", totalCents: 5000, dueDate: "2026-12-10" }, 0, ref) === "pending", "Pending");
       });
 
-      test("SERVICE.computeAdminDashboard calculates MRR & overdue totals accurately", (assert) => {
-        const seed = SEED.createInitialState();
-        const dash = SERVICE.computeAdminDashboard(seed);
-        assert(dash.kpis.activeMemberCount > 0, "Should have active members");
-        assert(dash.kpis.mrrCents > 0, "MRR should be positive");
+      test("SERVICE.computeAdminDashboard returns 0 counters for empty state", (assert) => {
+        const empty = DEFAULTS.createInitialState();
+        const dash = SERVICE.computeAdminDashboard(empty);
+        assert(dash.kpis.totalMemberCount === 0, "Members should start at 0");
+        assert(dash.kpis.totalInvoiceCount === 0, "Invoices should start at 0");
+        assert(dash.kpis.totalPaymentCount === 0, "Payments should start at 0");
+        assert(dash.kpis.mrrCents === 0, "MRR should start at 0");
+        assert(dash.kpis.collectionRatePct === 0, "Collection rate should start at 0");
         assert(dash.revenueSeries.length === 6, "Should produce 6-month revenue series");
+      });
+
+      test("SERVICE.computeAdminDashboard calculates MRR & overdue totals accurately", (assert) => {
+        const fixture = DEFAULTS.createInitialState();
+        fixture.members = [
+          { id: "m1", name: "Test Member", email: "m1@test.local", planId: "plan-pro", status: "active", joinDate: "2026-01-01", nextBillingDate: "2026-02-01" }
+        ];
+        fixture.invoices = [
+          { id: "i1", number: "INV-1001", memberId: "m1", issueDate: "2026-01-01", dueDate: "2026-01-10", totalCents: 7900, status: "pending" }
+        ];
+        const dash = SERVICE.computeAdminDashboard(fixture, "2026-01-20");
+        assert(dash.kpis.activeMemberCount === 1, "Should have 1 active member");
+        assert(dash.kpis.mrrCents === 7900, "MRR should equal 7900 cents");
+        assert(dash.kpis.overdueCount === 1 && dash.kpis.overdueCents === 7900, "Should detect overdue invoice");
+      });
+
+      test("SCHEMAS.validateUserRegistration & validateLogin enforce strong inputs", (assert) => {
+        const bad = SCHEMAS.validateUserRegistration({ username: "ab", email: "bad", password: "123", confirmPassword: "456" });
+        assert(!bad.ok && bad.fieldErrors.username && bad.fieldErrors.email && bad.fieldErrors.password && bad.fieldErrors.confirmPassword, "Expected registration errors");
+        const good = SCHEMAS.validateUserRegistration({ username: "owner_1", email: "owner@mygym.com", password: "Password123!", confirmPassword: "Password123!" });
+        assert(good.ok && good.data.username === "owner_1" && good.data.email === "owner@mygym.com", "Expected valid registration");
+        const loginBad = SCHEMAS.validateLogin({ identifier: "", password: "" });
+        assert(!loginBad.ok && loginBad.fieldErrors.identifier && loginBad.fieldErrors.password, "Expected login errors");
+      });
+
+      test("AUTH.hashSyncForTests produces salted PBKDF2-SHA256 digests", (assert) => {
+        const salt = AUTH.generateSalt();
+        const h1 = AUTH.hashSyncForTests("StrongPass!9", salt, 50);
+        const h2 = AUTH.hashSyncForTests("StrongPass!9", salt, 50);
+        const h3 = AUTH.hashSyncForTests("WrongPass!9", salt, 50);
+        assert(h1.startsWith("pbkdf2_v1$50$"), "Expected pbkdf2_v1 format");
+        assert(h1 === h2, "Same password and salt should match");
+        assert(h1 !== h3, "Different password should produce different hash");
       });
 
       test("SESSION.can enforces Admin vs Subscriber data isolation", (assert) => {
@@ -3575,8 +4224,8 @@
         ? "dark" : "light";
       document.documentElement.setAttribute("data-theme", this.theme);
 
-      SESSION.load();
       await this.refreshState();
+      SESSION.load(this.state.users);
       this.bindGlobalEvents();
 
       window.addEventListener("hashchange", () => {
@@ -3596,7 +4245,15 @@
         this.state = res.data;
       } else {
         UI.toast(res.error || "Failed to load data.", "error");
-        this.state = SEED.createInitialState();
+        this.state = DEFAULTS.createInitialState();
+      }
+    },
+
+    applyFormErrors(form, fieldErrors = {}) {
+      form.querySelectorAll("[data-err]").forEach((el) => { el.textContent = ""; });
+      for (const [k, msg] of Object.entries(fieldErrors)) {
+        const errEl = form.querySelector(`[data-err="${k}"]`);
+        if (errEl) errEl.textContent = msg;
       }
     },
 
@@ -3611,7 +4268,7 @@
       const appEl = document.getElementById("app");
       const route = ROUTER.parse();
 
-      // Auth guard: require active demo session except on #/login or #/__tests
+      // Auth guard: require authenticated session except on #/login or #/__tests
       if (!SESSION.current && route.root !== "login" && route.root !== "__tests") {
         ROUTER.go("/login");
         return;
@@ -3698,15 +4355,15 @@
             </nav>
 
             <div class="sidebar-footer">
-              <div class="proto-pill sidebar-hide" title="Level 1 Prototype using browser localStorage">${CONFIG.level}</div>
+              <div class="proto-pill sidebar-hide" title="Data persisted locally in IndexedDB">${CONFIG.level}</div>
               ${SESSION.current ? html`
                 <div class="sidebar-user">
-                  <div class="avatar">${initials(SESSION.current.displayName)}</div>
+                  <div class="avatar">${initials(SESSION.current.username)}</div>
                   <div class="user-meta sidebar-hide">
-                    <div class="user-name">${SESSION.current.displayName}</div>
+                    <div class="user-name">${SESSION.current.username}</div>
                     <div class="user-role">${SESSION.current.role}</div>
                   </div>
-                  <button type="button" class="btn btn-ghost btn-icon btn-sm sidebar-hide" data-action="sign-out" title="Switch role / Sign out" aria-label="Sign out">
+                  <button type="button" class="btn btn-ghost btn-icon btn-sm sidebar-hide" data-action="sign-out" title="Sign out" aria-label="Sign out">
                     ${UI.icon("logout")}
                   </button>
                 </div>
@@ -3798,12 +4455,13 @@
           const text = await file.text();
           UI.confirm({
             title: "Import JSON Backup",
-            message: `Replace current local demo data with "${file.name}"?`,
+            message: `Replace current local database records with "${file.name}"?`,
             confirmLabel: "Import Backup",
             onConfirm: async () => {
               const res = await STORE.importJson(text);
               if (res.ok) {
                 await this.refreshState();
+                SESSION.load(this.state.users);
                 this.render();
                 UI.toast("Backup imported successfully.", "success");
               } else {
@@ -3820,32 +4478,90 @@
         if (!form) return;
         e.preventDefault();
         const action = form.getAttribute("data-action");
+        const alertEl = form.querySelector("[data-auth-err]");
+        if (alertEl) {
+          alertEl.textContent = "";
+          alertEl.style.display = "none";
+        }
+
         if (action === "submit-login") {
-          const fd = new FormData(form);
-          const role = fd.get("role");
-          if (role === "admin") {
-            SESSION.signIn({ role: "admin", displayName: fd.get("displayName"), email: fd.get("email") });
-          } else {
-            const mem = this.state.members.find((m) => m.id === fd.get("memberId")) || this.state.members[0];
-            SESSION.signIn({ role: "subscriber", displayName: mem.name, email: mem.email, memberId: mem.id });
+          const fd = Object.fromEntries(new FormData(form).entries());
+          const res = await STORE.authenticateUser(fd);
+          this.applyFormErrors(form, res.fieldErrors || {});
+          if (!res.ok) {
+            if (alertEl) {
+              alertEl.textContent = res.error || "Sign in failed.";
+              alertEl.style.display = "block";
+            }
+            return;
           }
+          SESSION.signIn(res.data);
+          await this.refreshState();
           ROUTER.go("/dashboard");
-          UI.toast(`Signed in as ${SESSION.current.displayName} (${SESSION.current.role}).`, "success");
+          UI.toast(`Signed in as ${SESSION.current.username} (${SESSION.current.role}).`, "success");
+        } else if (action === "submit-register") {
+          const fd = Object.fromEntries(new FormData(form).entries());
+          const res = await STORE.registerUser(fd, false);
+          this.applyFormErrors(form, res.fieldErrors || {});
+          if (!res.ok) {
+            if (alertEl && !Object.keys(res.fieldErrors || {}).length) {
+              alertEl.textContent = res.error || "Registration failed.";
+              alertEl.style.display = "block";
+            }
+            return;
+          }
+          await this.refreshState();
+          SESSION.signIn(res.data);
+          ROUTER.go("/dashboard");
+          UI.toast(`Account created. Welcome, ${SESSION.current.username}!`, "success");
         } else if (action === "save-settings") {
           const fd = new FormData(form);
           const res = await STORE.updateSettings(Object.fromEntries(fd.entries()));
-          form.querySelectorAll("[data-err]").forEach((el) => { el.textContent = ""; });
+          this.applyFormErrors(form, res.fieldErrors || {});
           if (!res.ok) {
-            for (const [k, msg] of Object.entries(res.fieldErrors || {})) {
-              const errEl = form.querySelector(`[data-err="${k}"]`);
-              if (errEl) errEl.textContent = msg;
-            }
             UI.toast(res.error || "Please check settings.", "error");
             return;
           }
           await this.refreshState();
           this.render();
           UI.toast("Gym settings saved.", "success");
+        } else if (action === "update-account") {
+          const fd = Object.fromEntries(new FormData(form).entries());
+          const res = await STORE.updateUserAccount(SESSION.current.userId, fd);
+          this.applyFormErrors(form, res.fieldErrors || {});
+          if (!res.ok) {
+            UI.toast(res.error || "Unable to update account.", "error");
+            return;
+          }
+          SESSION.signIn(res.data);
+          await this.refreshState();
+          this.render();
+          UI.toast("Account details updated.", "success");
+        } else if (action === "change-password") {
+          const fd = Object.fromEntries(new FormData(form).entries());
+          const res = await STORE.changeUserPassword(SESSION.current.userId, fd);
+          this.applyFormErrors(form, res.fieldErrors || {});
+          if (!res.ok) {
+            UI.toast(res.error || "Unable to change password.", "error");
+            return;
+          }
+          form.reset();
+          await this.refreshState();
+          UI.toast("Password updated securely.", "success");
+        } else if (action === "admin-create-user") {
+          if (!SESSION.can(SESSION.current.role, "settings:manage_gym")) {
+            return UI.toast("Permission denied.", "error");
+          }
+          const fd = Object.fromEntries(new FormData(form).entries());
+          const res = await STORE.registerUser(fd, true);
+          this.applyFormErrors(form, res.fieldErrors || {});
+          if (!res.ok) {
+            UI.toast(res.error || "Unable to create user account.", "error");
+            return;
+          }
+          await this.refreshState();
+          this.render();
+          UI.toast(`Created ${res.data.role} account for ${res.data.username}.`, "success");
         }
       });
 
@@ -3863,23 +4579,27 @@
         } else if (action === "close-mobile-nav") {
           this.mobileOpen = false;
           this.render();
-        } else if (action === "select-login-role") {
-          ROUTER.updateQuery({ role: trigger.getAttribute("data-role") });
-        } else if (action === "quick-login") {
-          const role = trigger.getAttribute("data-role");
-          if (role === "admin") {
-            SESSION.signIn({ role: "admin", displayName: "Alex Rivera", email: "alex@apexiron.example.com" });
-          } else {
-            const mId = trigger.getAttribute("data-member-id");
-            const mem = this.state.members.find((m) => m.id === mId) || this.state.members[0];
-            SESSION.signIn({ role: "subscriber", displayName: mem.name, email: mem.email, memberId: mem.id });
-          }
-          ROUTER.go("/dashboard");
-          UI.toast(`Welcome, ${SESSION.current.displayName}!`, "success");
+        } else if (action === "select-auth-mode") {
+          ROUTER.updateQuery({ mode: trigger.getAttribute("data-mode") });
         } else if (action === "sign-out") {
           SESSION.signOut();
           ROUTER.go("/login");
-          UI.toast("Signed out of demo session.", "info");
+          UI.toast("Signed out.", "info");
+        } else if (action === "delete-user") {
+          const id = trigger.getAttribute("data-id");
+          UI.confirm({
+            title: "Remove User Account",
+            message: "Remove this login account? Their billing records will not be deleted.",
+            confirmLabel: "Remove Account",
+            danger: true,
+            onConfirm: async () => {
+              const res = await STORE.deleteUser(id, SESSION.current.userId);
+              if (!res.ok) return UI.toast(res.error, "error");
+              await this.refreshState();
+              this.render();
+              UI.toast("User account removed.", "success");
+            }
+          });
         } else if (action === "clear-filters") {
           const { root } = ROUTER.parse();
           ROUTER.go("/" + root);
@@ -3985,17 +4705,18 @@
           UI.toast("JSON backup downloaded.", "success");
         } else if (action === "export-csv") {
           this.exportCsv(trigger.getAttribute("data-entity"));
-        } else if (action === "reset-demo") {
+        } else if (action === "clear-all-data") {
           UI.confirm({
-            title: "Reset Demo Data",
-            message: "Restore all members, plans, invoices, and payments back to the initial sample dataset?",
-            confirmLabel: "Reset Data",
+            title: "Clear All Database Records",
+            message: "Delete all members, invoices, payments, custom settings, and user accounts? You will return to the initial account setup screen.",
+            confirmLabel: "Clear Everything",
             danger: true,
             onConfirm: async () => {
-              await STORE.resetDemoData();
+              await STORE.clearAllData();
+              SESSION.signOut();
               await this.refreshState();
-              this.render();
-              UI.toast("Demo dataset restored.", "success");
+              ROUTER.go("/login");
+              UI.toast("All local data cleared.", "info");
             }
           });
         } else if (action === "rerun-tests") {
@@ -4055,10 +4776,14 @@
         return UI.toast("Permission denied.", "error");
       }
 
+      if (!existing && isAdmin && this.state.plans.length === 0) {
+        return UI.toast("Create at least one membership plan before adding members.", "info");
+      }
+
       const m = existing || {
         name: "", email: "", phone: "", planId: this.state.plans[0]?.id || "",
         status: "active", joinDate: todayDateStr(), nextBillingDate: addDaysStr(todayDateStr(), 30),
-        emergencyContact: "", paymentLabel: "Visa •••• 4242", notes: ""
+        emergencyContact: "", paymentLabel: "", notes: ""
       };
 
       const bodyHtml = html`
@@ -4082,8 +4807,8 @@
               <div class="field-error" data-err="phone"></div>
             </div>
             <div class="field">
-              <label for="m-pay">Payment Label (Demo)</label>
-              <input class="input" id="m-pay" name="paymentLabel" value="${m.paymentLabel || ""}">
+              <label for="m-pay">Payment Method Label</label>
+              <input class="input" id="m-pay" name="paymentLabel" value="${m.paymentLabel || ""}" placeholder="e.g. Card on file, Cash, Bank">
             </div>
           </div>
           ${isAdmin ? html`
@@ -4144,14 +4869,8 @@
             const res = existing ? await STORE.updateMember(existing.id, data) : await STORE.createMember(data);
             form.querySelectorAll("[data-err]").forEach((el) => { el.textContent = ""; });
             if (!res.ok) {
-              for (const [k, msg] of Object.entries(res.fieldErrors || {})) {
-                const errEl = form.querySelector(`[data-err="${k}"]`);
-                if (errEl) errEl.textContent = msg;
-              }
+              this.applyFormErrors(form, res.fieldErrors || {});
               return;
-            }
-            if (!isAdmin && existing && existing.id === SESSION.current.memberId) {
-              SESSION.signIn({ role: "subscriber", displayName: res.data.name, email: res.data.email, memberId: res.data.id });
             }
             close();
             await this.refreshState();
@@ -4245,6 +4964,9 @@
 
     openInvoiceModal(preselectedMemberId = null) {
       if (!SESSION.can(SESSION.current.role, "invoices:create")) return UI.toast("Permission denied.", "error");
+      if (this.state.members.length === 0) {
+        return UI.toast("Add a member before creating an invoice.", "info");
+      }
       const firstMember = this.state.members.find((m) => m.id === preselectedMemberId) || this.state.members[0];
       const firstPlan = this.state.plans.find((p) => p.id === firstMember?.planId) || this.state.plans[0];
       const defaultTax = ((this.state.settings.defaultTaxBp || 0) / 100).toFixed(1);
@@ -4514,5 +5236,6 @@
   APP.init();
   </script>
   <!-- CHANGELOG: v1.0 – Initial single-file GymBill Gym Management System (Login, Admin & Subscriber Dashboards, Members, Plans, Invoices, Payments, Settings, Self-Tests) -->
+  <!-- CHANGELOG: v2.0 – Removed all demo/seed data (empty Members, Invoices, Payments, 0 Dashboard counters), upgraded persistence to IndexedDB + localStorage fallback, and added real user registration & salted PBKDF2-SHA256 authentication -->
 </body>
 </html>
